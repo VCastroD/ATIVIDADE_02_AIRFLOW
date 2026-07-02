@@ -1,0 +1,14 @@
+# Logs do Airflow (em runtime ficam no volume Docker "airflow-logs")
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# IDE / SO
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

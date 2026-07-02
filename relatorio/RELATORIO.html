@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Relatório — Airflow Distribuído (CeleryExecutor)</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1a1a1a; font-size: 12px; line-height: 1.45; }
+  h1 { font-size: 22px; margin: 0 0 2px; color: #0b5; }
+  h1 + .sub { color: #555; margin: 0 0 14px; font-size: 12.5px; }
+  h2 { font-size: 15px; margin: 22px 0 6px; padding: 6px 10px; background: #e9f8ef; border-left: 4px solid #0b5; border-radius: 3px; }
+  h3 { font-size: 12.5px; margin: 12px 0 4px; color: #333; }
+  p { margin: 6px 0; }
+  code { background: #eef2f5; padding: 1px 5px; border-radius: 3px; font-family: Consolas, monospace; }
+  pre { background: #1f2430; color: #e6e6e6; padding: 10px 12px; border-radius: 6px; font-family: Consolas, "Courier New", monospace;
+        font-size: 10.5px; line-height: 1.4; white-space: pre-wrap; overflow-x: auto; margin: 6px 0; }
+  pre .c { color: #7fd28a; }
+  .cmd { background: #0b5; color: #fff; padding: 6px 10px; border-radius: 5px 5px 0 0; font-family: Consolas, monospace; font-size: 11px; margin-top: 8px; }
+  .cmd + pre { border-radius: 0 0 6px 6px; margin-top: 0; }
+  img { max-width: 100%; border: 1px solid #cfd8dc; border-radius: 6px; margin: 6px 0 2px; }
+  .cap { font-size: 10.5px; color: #666; margin: 0 0 8px; font-style: italic; }
+  .ok { color: #0a7; font-weight: bold; }
+  table { border-collapse: collapse; width: 100%; font-size: 11px; margin: 6px 0; }
+  th, td { border: 1px solid #cfd8dc; padding: 4px 7px; text-align: left; }
+  th { background: #e9f8ef; }
+  .section { page-break-inside: avoid; }
+  .pb { page-break-before: always; }
+  header .meta { font-size: 11px; color: #555; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Relatório de Execução — Airflow Distribuído (CeleryExecutor)</h1>
+  <p class="sub">Atividade 02 — Calango Investimentos · Ingestão paralela de <b>Users / Products / Carts</b>
+     (FakeStore API) com workers Celery escaláveis e monitoramento no Flower.</p>
+  <p class="meta">Stack: Apache Airflow 2.10.5 · CeleryExecutor · Redis (broker) · PostgreSQL ·
+     Flower · TaskFlow API · timezone <code>America/Sao_Paulo</code>.</p>
+</header>
+
+<div class="section">
+<h2>Etapa 1 — Carregamento dos serviços (3 workers)</h2>
+<p>Subida da estrutura distribuída completa com <b>3 workers Celery</b> (padrão <code>AIRFLOW_WORKERS=3</code>).</p>
+<div class="cmd">$ docker compose up -d --build</div>
+<div class="cmd">$ docker compose ps</div>
+<pre>SERVICE             STATUS                    PORTS
+airflow-scheduler   Up 31 seconds (healthy)   8080/tcp
+airflow-triggerer   Up 31 seconds (healthy)   8080/tcp
+airflow-webserver   Up 31 seconds (healthy)   0.0.0.0:8080->8080/tcp
+<span class="c">airflow-worker      Up 31 seconds (healthy)   8080/tcp
+airflow-worker      Up 31 seconds (healthy)   8080/tcp
+airflow-worker      Up 31 seconds (healthy)   8080/tcp</span>
+flower              Up 31 seconds (healthy)   0.0.0.0:5555->5555/tcp
+postgres            Up 46 seconds (healthy)   5432/tcp
+redis               Up 46 seconds (healthy)   6379/tcp</pre>
+<p><span class="ok">✓</span> Todos os serviços de pé: postgres, redis, webserver, scheduler, triggerer, flower e os <b>3 workers</b>.</p>
+</div>
+
+<div class="section pb">
+<h2>Etapa 2 — Airflow UI: grafo de execução do DAG</h2>
+<p>DAG <code>marketplace_ingestion</code> (TaskFlow) com <b>3 ramificações independentes</b>
+   <code>fetch_* → load_*</code> executadas <b>em paralelo</b> pelos workers.</p>
+<div class="cmd">$ airflow dags trigger marketplace_ingestion</div>
+<div class="cmd">-- estados das tasks (PostgreSQL / task_instance) e contagem gravada</div>
+<pre>fetch_users    | <span class="c">success</span>      load_users    | <span class="c">success</span>
+fetch_products | <span class="c">success</span>      load_products | <span class="c">success</span>
+fetch_carts    | <span class="c">success</span>      load_carts    | <span class="c">success</span>
+
+    t     | count            (dados gravados no banco "marketplace")
+----------+-------
+ users    |    10
+ products |    20
+ carts    |     7</pre>
+<img src="airflow_graph.png" alt="Airflow Graph">
+<p class="cap">Figura 1 — Airflow UI › DAG marketplace_ingestion › aba Graph: as 3 ramificações
+   paralelas (fetch → load) concluídas com <b>success</b>.</p>
+</div>
+
+<div class="section pb">
+<h2>Etapa 3 — Flower: 3 workers ativos</h2>
+<div class="cmd">$ celery -A airflow.providers.celery.executors.celery_executor.app inspect ping</div>
+<pre>-> celery@6c83c3c3ccaa: OK
+       <span class="c">pong</span>
+-> celery@b59a67729c5a: OK
+       <span class="c">pong</span>
+-> celery@c28e003978c9: OK
+       <span class="c">pong</span></pre>
+<img src="flower_3workers.png" alt="Flower 3 workers">
+<p class="cap">Figura 2 — Flower (http://localhost:5555): <b>3 workers Online</b>
+   (“Showing 1 to 3 of 3 workers”).</p>
+</div>
+
+<div class="section pb">
+<h2>Etapa 4 — Interromper e destruir os workers</h2>
+<p>Os workers são parados e removidos; os demais serviços permanecem no ar.</p>
+<div class="cmd">$ docker compose rm -sf airflow-worker</div>
+<pre>Container airflow-distribuido-airflow-worker-1  Removed
+Container airflow-distribuido-airflow-worker-2  Removed
+Container airflow-distribuido-airflow-worker-3  Removed
+
+SERVICE             STATUS                    (docker compose ps)
+airflow-scheduler   Up 2 minutes (healthy)
+airflow-triggerer   Up 2 minutes (healthy)
+airflow-webserver   Up 2 minutes (healthy)
+flower              Up 2 minutes (healthy)
+postgres            Up 2 minutes (healthy)
+redis               Up 2 minutes (healthy)
+<span class="c">workers ativos: 0</span></pre>
+<p><span class="ok">✓</span> <b>0 workers</b>; scheduler, webserver, flower, postgres e redis seguem de pé.</p>
+</div>
+
+<div class="section pb">
+<h2>Etapa 5 — Workers dinâmicos: subir com 5 workers</h2>
+<p>O número de workers é dinâmico via <code>--scale</code> (sobrepõe o valor fixo do compose),
+   sem editar arquivos.</p>
+<div class="cmd">$ docker compose up -d --scale airflow-worker=5</div>
+<div class="cmd">$ celery ... inspect ping</div>
+<pre>-> celery@5eefd2e831c2: OK / <span class="c">pong</span>
+-> celery@cd35bff47f40: OK / <span class="c">pong</span>
+-> celery@02528a851c57: OK / <span class="c">pong</span>
+-> celery@ba65080331f2: OK / <span class="c">pong</span>
+-> celery@85975ec191a1: OK / <span class="c">pong</span>
+<span class="c">workers ativos (containers): 5</span></pre>
+<p><span class="ok">✓</span> <b>5 workers</b> registrados no Celery.</p>
+</div>
+
+<div class="section pb">
+<h2>Etapa 6 — Reduzir para 2 workers sem derrubar os serviços</h2>
+<div class="cmd">$ docker compose up -d --scale airflow-worker=2</div>
+<h3>Antes × depois dos serviços não-worker (mesmo uptime ⇒ não foram recriados):</h3>
+<pre>ANTES:                              DEPOIS:
+airflow-scheduler  Up 3 minutes     airflow-scheduler  <span class="c">Up 3 minutes</span>
+airflow-webserver  Up 3 minutes     airflow-webserver  <span class="c">Up 3 minutes</span>
+airflow-triggerer  Up 3 minutes     airflow-triggerer  <span class="c">Up 3 minutes</span>
+flower             Up 3 minutes     flower             <span class="c">Up 3 minutes</span>
+postgres           Up 3 minutes     postgres           <span class="c">Up 3 minutes</span>
+redis              Up 3 minutes     redis              <span class="c">Up 3 minutes</span>
+                                    airflow-worker     Up 57 seconds (healthy)
+                                    airflow-worker     Up 57 seconds (healthy)
+                                    <span class="c">workers ativos: 2</span></pre>
+<p><span class="ok">✓</span> Escala reduzida de 5 → <b>2 workers</b> <b>sem downtime</b>: os demais serviços
+   mantiveram o mesmo tempo de atividade (não foram recriados).</p>
+</div>
+
+<div class="section">
+<h2>Conclusão</h2>
+<table>
+  <tr><th>Requisito</th><th>Evidência</th></tr>
+  <tr><td>Captura paralela de Users / Products / Carts</td><td>Etapa 2 (graph + tasks success)</td></tr>
+  <tr><td>Gravação no banco de dados</td><td>Etapa 2 (users=10, products=20, carts=7)</td></tr>
+  <tr><td>Estrutura distribuída com CeleryExecutor</td><td>Etapas 1 e 3 (redis + workers + Flower)</td></tr>
+  <tr><td>3 workers (fixos)</td><td>Etapas 1 e 3</td></tr>
+  <tr><td>Interromper e destruir os workers</td><td>Etapa 4</td></tr>
+  <tr><td>Workers dinâmicos (5)</td><td>Etapa 5</td></tr>
+  <tr><td>Reduzir para 2 sem derrubar os serviços</td><td>Etapa 6</td></tr>
+  <tr><td>Flower — workers ativos</td><td>Figura 2</td></tr>
+</table>
+</div>
+
+</body>
+</html>

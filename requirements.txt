@@ -1,0 +1,4 @@
+# Dependências extras instaladas sobre a imagem oficial do Airflow
+# (instaladas no Dockerfile com o arquivo de constraints da versão do Airflow).
+apache-airflow-providers-postgres
+requests
